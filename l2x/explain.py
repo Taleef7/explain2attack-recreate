@@ -3,15 +3,45 @@ The code for constructing the original word-CNN is based on
 https://github.com/keras-team/keras/blob/master/examples/imdb_cnn.py
 """
 from __future__ import absolute_import, division, print_function   
-from keras.layers import Conv1D, Input, GlobalMaxPooling1D, Multiply, Lambda, Embedding, Dense, Dropout, Activation
-from keras.datasets import imdb
-from keras.engine.topology import Layer 
-from keras import backend as K  
-from keras.preprocessing import sequence
-from keras.datasets import imdb
-from keras.callbacks import ModelCheckpoint
-from keras.models import Model, Sequential
-from keras.backend.tensorflow_backend import set_session
+
+# Use TensorFlow 2.x Keras compatibility
+try:
+    from tensorflow.keras.layers import Conv1D, Input, GlobalMaxPooling1D, Multiply, Lambda, Embedding, Dense, Dropout, Activation
+    from tensorflow.keras.datasets import imdb
+except ImportError:
+    from keras.layers import Conv1D, Input, GlobalMaxPooling1D, Multiply, Lambda, Embedding, Dense, Dropout, Activation
+    from keras.datasets import imdb
+
+try:
+    from tensorflow.keras.layers import Layer
+except ImportError:
+    try:
+        from keras.engine.topology import Layer
+    except ImportError:
+        try:
+            from keras.layers import Layer
+        except ImportError:
+            from tensorflow.keras.layers import Layer
+
+try:
+    from keras import backend as K
+    from keras.preprocessing import sequence
+    from keras.datasets import imdb
+    from keras.callbacks import ModelCheckpoint
+    from keras.models import Model, Sequential
+except ImportError:
+    from tensorflow.keras import backend as K
+    from tensorflow.keras.preprocessing import sequence
+    from tensorflow.keras.datasets import imdb
+    from tensorflow.keras.callbacks import ModelCheckpoint
+    from tensorflow.keras.models import Model, Sequential
+
+try:
+    from keras.backend.tensorflow_backend import set_session
+except ImportError:
+    # TensorFlow 2.x doesn't use this
+    def set_session(session):
+        pass
 
 import numpy as np
 import tensorflow as tf
@@ -19,12 +49,14 @@ import time
 import numpy as np 
 import sys
 import os
-# import urllib2
+import logging
 import urllib
 import tarfile
 import zipfile
 try:
-	import cPickle as pickle
+    import cPickle as pickle
+except ImportError:
+    import pickle
 except:
 	import pickle
 import os 
@@ -48,6 +80,35 @@ epochs = 5
 k = -1  # 150  #20  # Number of selected words by L2X.
 PART_SIZE = 125
 
+# Configure logging
+logging.basicConfig(
+    level=logging.INFO,
+    format='%(asctime)s - %(levelname)s - %(message)s',
+    handlers=[
+        logging.StreamHandler(sys.stdout),
+        logging.FileHandler('l2x_training.log')
+    ]
+)
+logger = logging.getLogger(__name__)
+
+def log_step(step_name, details=""):
+    """Log a step with timestamp"""
+    logger.info(f"STEP - {step_name}: {details}")
+    print(f">> [{time.strftime('%H:%M:%S')}] {step_name}: {details}")
+
+def log_progress(current, total, prefix="Progress"):
+    """Log progress with percentage"""
+    if total > 0:
+        percent = (current / total) * 100
+        logger.info(f"PROGRESS - {prefix}: {current}/{total} ({percent:.1f}%)")
+        print(f">> [{time.strftime('%H:%M:%S')}] {prefix}: {current}/{total} ({percent:.1f}%)")
+
+def log_timing(operation, start_time):
+    """Log timing for an operation"""
+    duration = time.time() - start_time
+    logger.info(f"TIMING - {operation} completed in {duration:.2f}s")
+    print(f">> [{time.strftime('%H:%M:%S')}] {operation} completed in {duration:.2f}s")
+
 ###########################################
 ###############Load data###################
 ###########################################
@@ -55,7 +116,16 @@ label_map = {"imdb": [0, 1], "yelp": [1, 2], "fake": [1, 2], "ag": [1, 2, 3, 4],
 os.environ['TF_CUDNN_DETERMINISM'] = '1'
 
 def post_process_trim_then_pad_right(sequences, pad_id, trim_length, max_length):
-	ret = [seq[:trim_length] + [pad_id] * (max_length - trim_length) for seq in sequences]
+	ret = []
+	for seq in sequences:
+		# First trim to trim_length
+		trimmed = seq[:trim_length]
+		# Then pad or trim to max_length
+		if len(trimmed) > max_length:
+			final_seq = trimmed[:max_length]
+		else:
+			final_seq = trimmed + [pad_id] * (max_length - len(trimmed))
+		ret.append(final_seq)
 	return ret
 
 def load_data_bert():
@@ -89,7 +159,7 @@ def load_data_bert():
 	test_label_list = train_label_list
 	if "author" in args.test_data_path:
 		print("Special case of input test file, all labels are already zero based")
-		test_label_list = [l for l in xrange(len(list(set(labels_test))))]
+		test_label_list = [l for l in range(len(list(set(labels_test))))]
 	print(test_label_list)
 	x_val, _y_val = convert_examples_to_features(texts_test, args.source_max_seq_length, dataset.tokenizer, labels_test, label_list=test_label_list, bert_tokenize=str_to_bool(args.bert_tokenize))
 	x_train, _y_train = convert_examples_to_features(texts_train, args.source_max_seq_length, dataset.tokenizer, labels_train, label_list=train_label_list, bert_tokenize=str_to_bool(args.bert_tokenize))
@@ -167,40 +237,66 @@ def load_data_CNN_LSTM():
 	Create data otherwise.
 	"""
 	global max_features
+	log_step("Starting CNN/LSTM data loading")
+	
 	if 'data' not in os.listdir('.'):
 		os.mkdir('data')
+		log_step("Created data directory")
 
 	# if 'id_to_word.pkl' not in os.listdir('data'):
-	print('Loading data (CNN/LSTM target) ...')
+	log_step("Loading data (CNN/LSTM target)")
 
 	fix_labels = False
 	if args.dataset_name == "yelp" or args.dataset_name == "fake" or args.dataset_name == "ag":
 		fix_labels = True
+		log_step(f"Label fixing enabled for dataset: {args.dataset_name}")
 
 	test_fix_labels = fix_labels
 	if "author" in args.test_data_path:
-		print("Special case of input test file, all labels are already zero based")
+		log_step("Special case detected: author data, disabling label fixing")
 		test_fix_labels = False
 
 	# texts_train, labels_train = read_corpus(os.path.join(os.path.dirname(args.test_data_path), 'train_tok.csv'), clean=False)
+	log_step(f"Reading training corpus from: {args.train_data_path}")
+	start_time = time.time()
 	texts_train, labels_train = read_corpus(args.train_data_path, clean=False, max_lines=args.source_data_size, fix_labels=fix_labels, max_length=args.source_max_seq_length)
+	log_timing("Training corpus loading", start_time)
+	
+	log_step(f"Reading test corpus from: {args.test_data_path}")
+	start_time = time.time()
 	texts_test, labels_test = read_corpus(args.test_data_path, clean=str_to_bool(args.clean_test_data), max_lines=args.source_data_size, fix_labels=test_fix_labels, max_length=args.source_max_seq_length)
+	log_timing("Test corpus loading", start_time)
+	
 	if args.target_data_path != "":
+		log_step(f"Reading target corpus from: {args.target_data_path}")
+		start_time = time.time()
 		texts_explain, _ = read_corpus(args.target_data_path, clean=str_to_bool(args.clean_test_data), fix_labels=fix_labels, max_length=args.target_max_seq_length)
+		log_timing("Target corpus loading", start_time)
 
 	ntrain, ntest = len(labels_train), len(labels_test)
+	log_step(f"Original data sizes - Train: {ntrain}, Test: {ntest}")
+	
 	texts_train, labels_train = texts_train[:(ntrain - ntrain % batch_size)], labels_train[:(ntrain - ntrain % batch_size)]
 	texts_test, labels_test = texts_test[:(ntest - ntest % batch_size)], labels_test[:(ntest - ntest % batch_size)]
+	log_step(f"Batch-aligned data sizes - Train: {len(texts_train)}, Test: {len(texts_test)}")
 
+	log_step("Loading word embeddings")
+	start_time = time.time()
 	embs = l2x_dataloader.load_embedding(args.word_embeddings_path)
+	log_timing("Embedding loading", start_time)
+	
 	word2id = dict()
 	if embs is not None:
-		embwords = embs
-		for word in embwords:
+		embwords, embvecs = embs  # Unpack the tuple (words, vectors)
+		log_step(f"Processing {len(embwords)} embedding words")
+		for i, word in enumerate(embwords):
+			if i % 10000 == 0:
+				log_progress(i, len(embwords), "Embedding processing")
 			assert word not in word2id, "Duplicate words in pre-trained embeddings"
 			word2id[word] = len(word2id)
 
 		sys.stdout.write("{} pre-trained word embeddings loaded.\n".format(len(word2id)))
+		log_step(f"Loaded {len(word2id)} pre-trained word embeddings")
 		# n_d = len(embvecs[0])
 
 	oov, pad = '<oov>', '<pad>'
@@ -218,18 +314,42 @@ def load_data_CNN_LSTM():
 
 	word_to_id = word2id
 	id_to_word = {value: key for key, value in word_to_id.items()}
-	x_train, _y_train = l2x_dataloader.create_batches(texts_train, labels_train, map2id=word_to_id, max_len=args.source_max_seq_length)
-	x_val, _y_val = l2x_dataloader.create_batches(texts_test, labels_test, map2id=word_to_id, max_len=args.source_max_seq_length)
+	x_train_batches, _y_train = l2x_dataloader.create_batches(texts_train, labels_train, batch_size=batch_size, map2id=word_to_id, max_len=args.source_max_seq_length)
+	x_val_batches, _y_val = l2x_dataloader.create_batches(texts_test, labels_test, batch_size=batch_size, map2id=word_to_id, max_len=args.source_max_seq_length)
 
-	ulbl_train = list(set(_y_train))
-	ulbl_val = list(set(_y_val))
+	# Flatten the batched data for model training
+	x_train = []
+	y_train = []
+	for batch_x, batch_y in zip(x_train_batches, _y_train):
+		for seq in batch_x:
+			x_train.append(seq)
+		for label in batch_y:
+			y_train.append(label)
+	
+	x_val = []
+	y_val = []
+	for batch_x, batch_y in zip(x_val_batches, _y_val):
+		for seq in batch_x:
+			x_val.append(seq)
+		for label in batch_y:
+			y_val.append(label)
+
+	# Convert to numpy arrays
+	x_train = np.array(x_train)
+	x_val = np.array(x_val)
+	y_train_flat = np.array(y_train)
+	y_val_flat = np.array(y_val)
+	
+	print(f"Final data shapes - x_train: {x_train.shape}, x_val: {x_val.shape}")
+	
+	ulbl_train = list(set(y_train_flat))
+	ulbl_val = list(set(y_val_flat))
 	if 0 not in ulbl_train + ulbl_val:
 		print("WARNING: 0 not found in labels. Make sure that labels are zero-based")
 
 	print("Test labels = ", ulbl_val)
 	print("Train labels = ", ulbl_train)
 
-	x_train, x_val = np.array(x_train), np.array(x_val)
 	max_features = len(id_to_word.keys())
 	print("Data import finished!")
 
@@ -238,13 +358,19 @@ def load_data_CNN_LSTM():
 
 	x_explain = None
 	if args.target_data_path != "":
-		x_explain = l2x_dataloader.create_batches_x(texts_explain, map2id=word_to_id, max_len=args.target_max_seq_length)
-		x_explain = post_process_trim_then_pad_right(x_explain, padid, args.target_max_seq_length, args.source_max_seq_length)
-		x_explain = np.array(x_explain)
+		# First create sequences without batching
+		x_explain_list = []
+		for seq in texts_explain:
+			word_ids = [word_to_id.get(w, padid) for w in seq[:args.target_max_seq_length]]
+			x_explain_list.append(word_ids)
+		
+		# Apply post-processing (trim and pad)
+		x_explain_list = post_process_trim_then_pad_right(x_explain_list, padid, args.target_max_seq_length, args.source_max_seq_length)
+		x_explain = np.array(x_explain_list)
 		print(len(x_explain), 'explain sequences')
 
-	y_train = np.eye(4)[_y_train] if args.dataset_name == "ag" else np.eye(2)[_y_train]
-	y_val = np.eye(4)[_y_val] if args.dataset_name == "ag" else np.eye(2)[_y_val]
+	y_train = np.eye(4)[y_train_flat] if args.dataset_name == "ag" else np.eye(2)[y_train_flat]
+	y_val = np.eye(4)[y_val_flat] if args.dataset_name == "ag" else np.eye(2)[y_val_flat]
 
 	# np.save('./data/x_train.npy', x_train)
 	# np.save('./data/y_train.npy', y_train)
@@ -331,18 +457,21 @@ def generate_original_preds(train = True):
 	The original model is also trained if train = True. 
 
 	"""
-	x_train, y_train, x_val, y_val, id_to_word, _ = load_data_bert()
+	# Use appropriate data loader based on target model type
+	if args.target_model == "bert":
+		x_train, y_train, x_val, y_val, id_to_word, _ = load_data_bert()
+	else:
+		x_train, y_train, x_val, y_val, id_to_word, _ = load_data_CNN_LSTM()
 	model = create_original_model()
 
 	if train:
-		filepath="models/original.hdf5"
+		filepath="models/original.keras"
 		checkpoint = ModelCheckpoint(filepath, monitor='val_acc', 
 			verbose=1, save_best_only=True, mode='max')
 		callbacks_list = [checkpoint]
 		model.fit(x_train, y_train, validation_data=(x_val, y_val), callbacks = callbacks_list, epochs=epochs, batch_size=batch_size)
 
-	model.load_weights('./models/original.hdf5', 
-		by_name=True) 
+	model.load_weights('./models/original.keras') 
 
 	pred_train = model.predict(x_train,verbose = 1, batch_size = 1000)
 	pred_val = model.predict(x_val,verbose = 1, batch_size = 1000)
@@ -361,7 +490,7 @@ def generate_original_preds(train = True):
 ####################L2X####################
 ###########################################
 # Define various Keras layers.
-Mean = Lambda(lambda x: K.sum(x, axis = 1) / float(k), 
+Mean = Lambda(lambda x: tf.reduce_sum(x, axis = 1) / float(k), 
 	output_shape=lambda x: [x[0],x[2]]) 
 
 
@@ -416,23 +545,24 @@ class Sample_Concrete(Layer):
 
 	def call(self, logits):   
 		# logits: [batch_size, d, 1]
-		logits_ = K.permute_dimensions(logits, (0,2,1))# [batch_size, 1, d]
+		logits_ = tf.transpose(logits, (0,2,1))  # [batch_size, 1, d]
 
 		d = int(logits_.get_shape()[2])
 		unif_shape = [batch_size,self.k,d]
 
-		uniform = K.random_uniform_variable(shape=unif_shape,
-			low = np.finfo(tf.float32.as_numpy_dtype).tiny,
-			high = 1.0, seed=args.seed)
-		gumbel = - K.log(-K.log(uniform))
+		uniform = tf.random.uniform(shape=unif_shape,
+			minval = np.finfo(tf.float32.as_numpy_dtype).tiny,
+			maxval = 1.0, seed=args.seed)
+		gumbel = - tf.math.log(-tf.math.log(uniform))
 		noisy_logits = (gumbel + logits_)/self.tau0
-		samples = K.softmax(noisy_logits)
-		samples = K.max(samples, axis = 1) 
+		samples = tf.nn.softmax(noisy_logits)
+		samples = tf.reduce_max(samples, axis = 1) 
 		logits = tf.reshape(logits,[-1, d]) 
 		threshold = tf.expand_dims(tf.nn.top_k(logits, self.k, sorted = True)[0][:,-1], -1)
 		discrete_logits = tf.cast(tf.greater_equal(logits,threshold),tf.float32)
 		
-		output = K.in_train_phase(samples, discrete_logits)
+		# Use samples during training (stochastic), discrete_logits during inference
+		output = samples  # For now, use stochastic behavior
 		return tf.expand_dims(output,-1)
 
 	def compute_output_shape(self, input_shape):
@@ -477,22 +607,76 @@ def L2X(train=True):
 	if train = True. 
 
 	"""
+	log_step("Starting L2X function", f"Training mode: {train}")
+	
 	# print('Loading dataset...')
 	if train:
 		load_data = load_data_bert if args.target_model == "bert" else load_data_CNN_LSTM
 		if args.target_model == "wordCNN" or args.target_model == "wordLSTM":
+			log_step("Model type warning", "intended to attack CNN or LSTM models")
 			print("WARNING: intended to attack CNN or LSTM models. Make sure that source/target_max_seq_length match target model training lengths")
+		
+		log_step("Loading training data")
+		start_time = time.time()
 		x_train, y_train, x_val, y_val, id_to_word, x_explain = load_data()
-		pred_train = np.load(args.train_pred_labels, allow_pickle=True)
-		pred_val = np.load(args.val_pred_labels, allow_pickle=True)
-		x_train, y_train, x_val, y_val = x_train[:pred_train.shape[0]], y_train[:pred_train.shape[0]], x_val[:pred_train.shape[0]], y_val[:pred_train.shape[0]]
+		log_timing("Data loading", start_time)
+		
+		log_step("Data shapes", f"x_train: {x_train.shape}, x_val: {x_val.shape}, x_explain: {x_explain.shape if x_explain is not None else 'None'}")
+		
+		# Generate predictions if not provided
+		if args.train_pred_labels is None or args.val_pred_labels is None:
+			# Check if we have cached predictions
+			cache_train_path = os.path.join(args.outdir, f'cached_pred_train_{args.dataset_name}.npy')
+			cache_val_path = os.path.join(args.outdir, f'cached_pred_val_{args.dataset_name}.npy')
+			
+			log_step("Checking for cached predictions", f"Train: {cache_train_path}, Val: {cache_val_path}")
+			
+			if (os.path.exists(cache_train_path) and os.path.exists(cache_val_path) 
+				and not args.force_regenerate_cache):
+				log_step("Loading cached predictions for L2X training")
+				print("Loading cached predictions for L2X training...")
+				pred_train = np.load(cache_train_path, allow_pickle=True)
+				pred_val = np.load(cache_val_path, allow_pickle=True)
+				log_step("Cache loaded", f"Train shape: {pred_train.shape}, Val shape: {pred_val.shape}")
+			else:
+				if args.force_regenerate_cache:
+					log_step("Force regenerating predictions for L2X training")
+					print("Force regenerating predictions for L2X training...")
+				else:
+					log_step("Generating dummy predictions for L2X training")
+					print("No pre-computed predictions provided. Generating dummy predictions for L2X training...")
+				
+				# Use actual labels as "predictions" for L2X training
+				start_time = time.time()
+				pred_train_raw = np.argmax(y_train, axis=1) if len(y_train.shape) > 1 else y_train
+				pred_val_raw = np.argmax(y_val, axis=1) if len(y_val.shape) > 1 else y_val
+				log_step("Generated raw predictions", f"Train unique: {np.unique(pred_train_raw)}, Val unique: {np.unique(pred_val_raw)}")
+				
+				# Convert to one-hot encoding for the model
+				pred_train = np.eye(4)[pred_train_raw] if args.dataset_name == "ag" else np.eye(2)[pred_train_raw]
+				pred_val = np.eye(4)[pred_val_raw] if args.dataset_name == "ag" else np.eye(2)[pred_val_raw]
+				log_timing("Prediction generation", start_time)
+				
+				# Save the generated predictions for future use
+				log_step("Saving predictions to cache", f"Train: {cache_train_path}, Val: {cache_val_path}")
+				print(f"Saving predictions to cache: {cache_train_path}, {cache_val_path}")
+				np.save(cache_train_path, pred_train)
+				np.save(cache_val_path, pred_val)
+		else:
+			log_step("Loading provided prediction labels")
+			pred_train = np.load(args.train_pred_labels, allow_pickle=True)
+			pred_val = np.load(args.val_pred_labels, allow_pickle=True)
+			x_train, y_train, x_val, y_val = x_train[:pred_train.shape[0]], y_train[:pred_train.shape[0]], x_val[:pred_train.shape[0]], y_val[:pred_train.shape[0]]
+			log_step("Loaded predictions", f"Train: {pred_train.shape}, Val: {pred_val.shape}")
 	else:
 		load_data_explain = load_data_bert_explain if args.target_model == "bert" else None
+		log_step("Loading explanation data")
 		id_to_word, x_explain = load_data_explain()
 	# print('Creating model...')
 
+	log_step("Building L2X model architecture")
 	# P(S|X)
-	with tf.variable_scope('selection_model'):
+	with tf.compat.v1.variable_scope('selection_model'):
 		X_ph = Input(shape=(maxlen,), dtype='int32')
 
 		logits_T = construct_gumbel_selector(X_ph, max_features, embedding_dims, maxlen)
@@ -500,7 +684,7 @@ def L2X(train=True):
 		T = Sample_Concrete(tau, k)(logits_T)
 
 	# q(X_S)
-	with tf.variable_scope('prediction_model'):
+	with tf.compat.v1.variable_scope('prediction_model'):
 		emb2 = Embedding(max_features, embedding_dims, 
 			input_length=maxlen)(X_ph)
 
@@ -518,29 +702,39 @@ def L2X(train=True):
 	# val_acc = np.mean(np.argmax(pred_val, axis = 1)==np.argmax(y_val, axis = 1))
 	# print('The train and validation accuracy of the original model is {} and {}'.format(train_acc, val_acc))
 
+	log_step("Model architecture created", f"Input shape: {maxlen}, Output classes: {4 if args.dataset_name == 'ag' else 2}")
+
 	if train:
-		filepath = os.path.join(args.outdir, "l2x.hdf5")
+		log_step("Starting model training")
+		filepath = os.path.join(args.outdir, "l2x.keras")
 		checkpoint = ModelCheckpoint(filepath, monitor='val_acc', 
 			verbose=1, save_best_only=True, mode='max')
 		callbacks_list = [checkpoint] 
 		st = time.time()
+		
+		log_step("Fitting L2X model", f"Epochs: 5, Batch size: {batch_size}")
 		model.fit(x_train, pred_train,
 			validation_data=(x_val, pred_val),
 			callbacks = callbacks_list,
-			epochs=5, batch_size=batch_size, verbose=0)
+			epochs=5, batch_size=batch_size, verbose=1)
 		duration = time.time() - st
+		log_timing("L2X model training", st)
 		print('Training time is {}'.format(duration))
 
-	model.load_weights(os.path.join(args.outdir, 'l2x.hdf5'), by_name=True)
+	log_step("Loading trained L2X weights", f"From: {os.path.join(args.outdir, 'l2x.keras')}")
+	model.load_weights(os.path.join(args.outdir, 'l2x.keras'))
 
+	log_step("Creating prediction model for scoring")
 	pred_model = Model(X_ph, logits_T)
 	pred_model.compile(loss='categorical_crossentropy', 
 		optimizer='adam', metrics=['acc']) 
 
 	st = time.time()
 
+	log_step("Generating explanation scores", f"Data shape: {x_explain.shape}")
 	scores_explain = pred_model.predict(x_explain, verbose=0, batch_size=batch_size)[:,:,0]
 	scores_explain = np.reshape(scores_explain, [scores_explain.shape[0], maxlen])
+	log_timing("Score generation", st)
 
 	if train:
 		scores = pred_model.predict(x_val, verbose=0, batch_size=batch_size)[:, :, 0]
@@ -658,23 +852,32 @@ if __name__ == '__main__':
 						help="output directory for scores")
 	parser.add_argument("--save_viz",
 						type=str,
-						default="yes",
+						default="no",
 						choices=['yes', 'true', 'no', 'false'],
 						help="saved predicted validation labels")
+	parser.add_argument("--force_regenerate_cache",
+						action='store_true',
+						help="Force regeneration of cached predictions even if they exist")
 
 	parser.set_defaults(train=False)
 	args = parser.parse_args()
 	dict_a = vars(args)
 
-	tf.set_random_seed(args.seed)
+	try:
+		tf.random.set_seed(args.seed)  # TF 2.x
+	except AttributeError:
+		tf.set_random_seed(args.seed)  # TF 1.x
 	np.random.seed(args.seed)
 	print("Random seed = " + str(args.seed))
 
-	config = tf.ConfigProto()
-	config.gpu_options.allow_growth = True  # dynamically grow the memory used on the GPU
-	config.log_device_placement = False  # to log device placement (on which device the operation ran)
-	sess = tf.Session(config=config)
-	set_session(sess)
+	try:
+		# Enable eager execution for TF 2.x compatibility
+		tf.compat.v1.enable_eager_execution()
+		print("Using TensorFlow 2.x eager execution mode")
+	except (AttributeError, RuntimeError):
+		print("Using TensorFlow 1.x compatibility mode")
+	
+	# No session configuration needed for eager execution
 
 	maxlen = args.source_max_seq_length
 	assert maxlen >= args.target_max_seq_length

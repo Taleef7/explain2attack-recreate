@@ -3,6 +3,7 @@ import sys
 import argparse
 import time
 import random
+import logging
 
 import numpy as np
 import torch
@@ -15,6 +16,30 @@ from torch.autograd import Variable
 import dataloader
 import modules
 from tqdm import tqdm
+
+# Configure logging
+logging.basicConfig(
+    level=logging.INFO,
+    format='%(asctime)s - %(levelname)s - %(message)s',
+    handlers=[
+        logging.StreamHandler(sys.stdout),
+        logging.FileHandler('model_training.log')
+    ]
+)
+logger = logging.getLogger(__name__)
+
+def log_step(step_name, details=""):
+    """Log a step with timestamp"""
+    logger.info(f"STEP - {step_name}: {details}")
+    print(f">> [{time.strftime('%H:%M:%S')}] {step_name}: {details}")
+
+def log_progress(current, total, prefix="Progress"):
+    """Log progress with percentage"""
+    if total > 0:
+        percent = (current / total) * 100
+        logger.info(f"PROGRESS - {prefix}: {current}/{total} ({percent:.1f}%)")
+        if current % max(1, total // 10) == 0:  # Log every 10%
+            print(f">> [{time.strftime('%H:%M:%S')}] {prefix}: {current}/{total} ({percent:.1f}%)")
 
 class Model(nn.Module):
     def __init__(self, embedding, hidden_size=150, depth=1, dropout=0.3, cnn=False, nclasses=2):
@@ -172,20 +197,20 @@ def main(args):
     #         save_data(test_x, test_y, args.path, 'test')
     #     train_x, train_y = dataloader.read_corpus('/data/medg/misc/jindi/nlp/datasets/mr/train.txt', max_length=max_length)
     #     test_x, test_y = dataloader.read_corpus('/data/medg/misc/jindi/nlp/datasets/mr/test.txt', max_length=max_length)
-        train_x, train_y = dataloader.read_corpus('/home/mahmoudm/pb90_scratch/mahmoud/TextFooler-master/data/adversary_training_corpora/mr/train.txt', max_length=max_length)
-        test_x, test_y = dataloader.read_corpus('/home/mahmoudm/pb90_scratch/mahmoud/TextFooler-master/data/adversary_training_corpora/mr/test.txt', max_length=max_length)
+        train_x, train_y = dataloader.read_corpus('data/mr/train.txt', max_length=max_length)
+        test_x, test_y = dataloader.read_corpus('data/mr/test.txt', max_length=max_length)
     elif args.dataset == 'imdb':
-        train_x, train_y = dataloader.read_corpus(os.path.join('/home/mahmoudm/pb90_scratch/mahmoud/TextFooler-master/data/adversary_training_corpora/imdb','train_tok.csv'), clean=False, MR=True, shuffle=False, max_length=max_length)
-        test_x, test_y = dataloader.read_corpus(os.path.join('/home/mahmoudm/pb90_scratch/mahmoud/TextFooler-master/data/adversary_training_corpora/imdb','test_tok.csv'), clean=False, MR=True, shuffle=False, max_length=max_length)
+        train_x, train_y = dataloader.read_corpus(os.path.join('data/imdb','train_tok.csv'), clean=False, MR=True, shuffle=False, max_length=max_length)
+        test_x, test_y = dataloader.read_corpus(os.path.join('data/imdb','test_tok.csv'), clean=False, MR=True, shuffle=False, max_length=max_length)
     else:
         fix_labels = False
         if args.dataset == "yelp" or args.dataset == "fake" or args.dataset == "ag":
             fix_labels = True
 
-        train_x, train_y = dataloader.read_corpus('/home/mahmoudm/pb90_scratch/mahmoud/TextFooler-master/data/adversary_training_corpora/{}/'
+        train_x, train_y = dataloader.read_corpus('data/{}/'
                                                     'train_tok.csv'.format(args.dataset),
                                                   clean=False, MR=True, shuffle=False, fix_labels=fix_labels, max_length=max_length)
-        test_x, test_y = dataloader.read_corpus('/home/mahmoudm/pb90_scratch/mahmoud/TextFooler-master/data/adversary_training_corpora/{}/'
+        test_x, test_y = dataloader.read_corpus('data/{}/'
                                                     'test_tok.csv'.format(args.dataset),
                                                 clean=False, MR=True, shuffle=False, fix_labels=fix_labels, max_length=max_length)
 
@@ -219,7 +244,11 @@ def main(args):
 
     log_file = open(os.path.join(os.path.dirname(args.save_path), f'{os.path.basename(args.save_path)}.log'), 'a')
 
-    model = Model(args.embedding, args.d, args.depth, args.dropout, args.cnn, nclasses).cuda()
+    model = Model(args.embedding, args.d, args.depth, args.dropout, args.cnn, nclasses)
+    if device.type == 'cuda':
+        model = model.cuda()
+    else:
+        model = model.to(device)
     need_grad = lambda x: x.requires_grad
     optimizer = optim.Adam(
         filter(need_grad, model.parameters()),
@@ -291,5 +320,13 @@ if __name__ == "__main__":
     args = argparser.parse_args()
     # args.save_path = os.path.join(args.save_path, args.dataset)
     print (args)
-    torch.cuda.set_device(args.gpu_id)
+    # Set device (CPU vs GPU)
+    if torch.cuda.is_available() and args.gpu_id >= 0:
+        device = torch.device(f'cuda:{args.gpu_id}')
+        torch.cuda.set_device(args.gpu_id)
+    else:
+        device = torch.device('cpu')
+        print("CUDA not available, using CPU")
+        
+    print(f"Using device: {device}")
     main(args)

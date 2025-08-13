@@ -135,3 +135,19 @@ Test acc not improved from 0.90728
 
 
 test_acc: 0.907800
+Run with command:
+--cnn --dataset amazon_movies_20K --max_length 256 --embedding data/embeddings/glove.6B/glove.6B.200d.txt --batch_size 32 --max_epoch 5 --save_path classifiers/wordcnn/amazon_movies_20K_trim_len_256_0
+
+Max seq length found = 256
+Epoch=0 iter=625 lr=0.001000 train_loss=0.000186 test_acc=1.000000
+
+20it [01:27,  4.36s/it]
+Test acc not improved from 1.0
+
+Test acc not improved from 1.0
+
+Test acc not improved from 1.0
+
+Test acc not improved from 1.0
+
+test_acc: 1.000000

@@ -21,33 +21,76 @@ def clean_str(string, TREC=False):
     string = re.sub(r"\'ll", " \'ll", string)
     string = re.sub(r",", " , ", string)
     string = re.sub(r"!", " ! ", string)
-    string = re.sub(r"\(", " \( ", string)
-    string = re.sub(r"\)", " \) ", string)
-    string = re.sub(r"\?", " \? ", string)
+    string = re.sub(r"\(", r" \( ", string)
+    string = re.sub(r"\)", r" \) ", string)
+    string = re.sub(r"\?", r" \? ", string)
     string = re.sub(r"\s{2,}", " ", string)
     return string.strip() if TREC else string.strip().lower()
 
 
 def read_corpus(path, clean=True, MR=True, encoding='utf8', shuffle=False, lower=True, fix_labels=False, max_length=-1, labels_only=False):
+    import csv
     data = []
     labels = []
-    with open(path, encoding=encoding) as fin:
-        for line in fin:
-            if MR:
-                label, sep, text = line.partition(' ')
-                label = int(label) - 1 if fix_labels else int(label)
+    
+    # Check if file is CSV format by examining extension and first line
+    is_csv = path.endswith('.csv')
+    if is_csv:
+        with open(path, encoding=encoding, newline='') as fin:
+            reader = csv.reader(fin)
+            first_row = next(reader, None)
+            if first_row and ('text' in first_row[0].lower() or 'label' in first_row[0].lower()):
+                # Skip header row
+                pass
             else:
-                label, sep, text = line.partition(',')
-                label = int(label) - 1
-            labels.append(label)
-            if labels_only is False:
-                if clean:
-                    text = clean_str(text.strip()) if clean else text.strip()
-                if lower:
-                    text = text.lower()
-                if max_length > 0:
-                    text = " ".join((text.split())[:max_length])
-                data.append(text.split())
+                # Reset to beginning if no header
+                fin.seek(0)
+                
+            for row in reader:
+                if len(row) >= 2:
+                    try:
+                        # CSV format: "text", label or label, "text"
+                        if row[0].strip().isdigit():
+                            # label, text format
+                            label = int(row[0].strip())
+                            text = row[1]
+                        else:
+                            # text, label format  
+                            text = row[0]
+                            label = int(row[1].strip())
+                        
+                        label = label - 1 if fix_labels else label
+                        labels.append(label)
+                        
+                        if labels_only is False:
+                            if clean:
+                                text = clean_str(text.strip()) if clean else text.strip()
+                            if lower:
+                                text = text.lower()
+                            if max_length > 0:
+                                text = " ".join((text.split())[:max_length])
+                            data.append(text.split())
+                    except (ValueError, IndexError):
+                        continue  # Skip malformed rows
+    else:
+        # Original format handling
+        with open(path, encoding=encoding) as fin:
+            for line in fin:
+                if MR:
+                    label, sep, text = line.partition(' ')
+                    label = int(label) - 1 if fix_labels else int(label)
+                else:
+                    label, sep, text = line.partition(',')
+                    label = int(label) - 1 if fix_labels else int(label)
+                labels.append(label)
+                if labels_only is False:
+                    if clean:
+                        text = clean_str(text.strip()) if clean else text.strip()
+                    if lower:
+                        text = text.lower()
+                    if max_length > 0:
+                        text = " ".join((text.split())[:max_length])
+                    data.append(text.split())
 
     if shuffle:
         perm = list(range(len(labels)))
@@ -166,7 +209,8 @@ def create_one_batch(x, y, map2id, oov='<oov>', max_len=-1):
     x = [ map2id.get(w, oov_id) for seq in x for w in seq ]
     x = torch.LongTensor(x)
     assert x.size(0) == length*batch_size
-    return x.view(batch_size, length).t().contiguous().cuda(), torch.LongTensor(y).cuda()
+    # Use CPU instead of CUDA for compatibility
+    return x.view(batch_size, length).t().contiguous(), torch.LongTensor(y)
 
 
 def create_one_batch_x(x, map2id, oov='<oov>', max_len=-1):

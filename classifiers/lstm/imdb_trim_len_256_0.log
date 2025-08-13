@@ -129,3 +129,22 @@ Test acc not improved from 0.88836
 Test acc not improved from 0.88836
 
 test_acc: 0.888360
+Run with command:
+--lstm --dataset imdb --max_length 256 --embedding data\embeddings\glove.6B\glove.6B.200d.txt --batch_size 32 --max_epoch 10 --save_path classifiers\lstm\imdb_trim_len_256_0 --gpu_id 0
+
+Max seq length found = 256
+Epoch=0 iter=782 lr=0.001000 train_loss=0.299242 test_acc=0.808480
+
+20it [02:30,  7.51s/it]
+
+
+
+
+Test acc not improved from 0.85172
+
+
+
+
+Test acc not improved from 0.86172
+
+test_acc: 0.861720

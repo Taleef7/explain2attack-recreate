@@ -45,3 +45,36 @@ To cite this work, please use
       Booktitle={25th International Conference on Pattern Recognition, (ICPR)}
 }
 ```
+
+## Cross-Domain HF targets quickstart (Explain2Attack)
+
+This repo includes an extended cross-domain attack demo using HuggingFace targets and a stronger surrogate.
+
+* Targets: RoBERTa/DeBERTa (sequence classification), BART (zero-shot), GPT‑Neo proxy
+* Surrogate: HF encoder embeddings (roberta-base) + Logistic Regression (batched + AMP)
+* Performance: batched queries, optional AMP on CUDA, simple prediction cache, optional ANN prefilter
+
+Quickstart example (evaluate 10 samples against RoBERTa):
+
+1) Ensure Python 3.9+ and install requirements (GPU optional)
+2) Run the cross-domain demo:
+
+      python cross_domain_explain2attack.py --samples 10 --target_kind hf-seqcls --target_model_id roberta-base --surrogate_kind hf-embed --surrogate_seed 512 --batch_size_target 64 --batch_size_surrogate 256 --prefilter_topk 50
+
+Flags of interest:
+
+* --target_kind: tf-keras | hf-seqcls | hf-zeroshot | hf-gptneo | mock
+* --target_model_id: HuggingFace model id (e.g., roberta-base)
+* --surrogate_kind: hf-embed | tfidf | none
+* --surrogate_seed: number of target-labeled seed points to fit the surrogate
+* --antonym_top_k: number of antonym candidates per word before filtering
+* --prefilter_topk: candidate cap before surrogate/target scoring (default 50)
+* --batch_size_target / --batch_size_surrogate: batching for speed
+* --ann_backend: none | faiss | annoy (optional prefilter index over counter-fitted vectors)
+* --amp: enable mixed precision for HF models on CUDA
+* --no_limits: remove caps on word changes and query counts (can be slow)
+
+Notes:
+
+* Counter-fitted embeddings required for full attack are under counter-fitting/word_vectors (see download_instructions.txt). If missing, some demos may fall back to mock data.
+* ANN backends are optional. For Windows, prefer Annoy (pip install annoy). On Colab, faiss-gpu is recommended. If neither is present, the code defaults to a linear scan.

@@ -1,7 +1,22 @@
 from __future__ import division
 import nltk
 from nltk.stem.wordnet import WordNetLemmatizer
-from pattern.en import conjugate, lemma, lexeme, PRESENT, SG, PL, PAST, PROGRESSIVE
+# Pattern library is problematic, using NLTK alternatives
+try:
+    from pattern.en import conjugate, lemma, lexeme, PRESENT, SG, PL, PAST, PROGRESSIVE
+    PATTERN_AVAILABLE = True
+except ImportError:
+    print("Pattern library not available, using NLTK alternatives")
+    PATTERN_AVAILABLE = False
+    # Define fallback functions using NLTK
+    def conjugate(word, tense='present'): 
+        return word  # Simple fallback
+    def lemma(word): 
+        lemmatizer = WordNetLemmatizer()
+        return lemmatizer.lemmatize(word)
+    def lexeme(word): 
+        return [word]  # Simple fallback
+    PRESENT, SG, PL, PAST, PROGRESSIVE = 'present', 'sg', 'pl', 'past', 'progressive'
 import random
 
 

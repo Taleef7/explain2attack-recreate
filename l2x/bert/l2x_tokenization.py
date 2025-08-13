@@ -26,7 +26,12 @@ import six
 try:
     from .file_utils import cached_path
 except:
-    from file_utils import cached_path
+    try:
+        from file_utils import cached_path
+    except:
+        # Fallback: don't use caching
+        def cached_path(path):
+            return path
 
 logger = logging.getLogger(__name__)
 
@@ -442,7 +447,7 @@ def convert_to_unicode(text):
     elif six.PY2:
         if isinstance(text, str):
             return text.decode("utf-8", "ignore")
-        elif isinstance(text, unicode):
+        elif isinstance(text, str):
             return text
         else:
             raise ValueError("Unsupported string type: %s" % (type(text)))
